@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>세계 시계 — 언어 선택 & 자동 테마 (수정)</title>
+<style>
+:root { --bg:#0b1220; --card:#0f172a; --accent:#60a5fa; --text:#f0f0f0; --soft-shadow:rgba(2,6,23,0.6); --digital-color:#f0f0f0; }
+html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,'Noto Sans KR',sans-serif;background:var(--bg);color:var(--text);transition:background 0.4s,color 0.4s;}
+.wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:36px;box-sizing:border-box}
+.card{width:820px;max-width:96%;background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));border-radius:14px;padding:18px;box-shadow:0 8px 30px var(--soft-shadow);display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:center}
+.clock{width:100%;aspect-ratio:1/1;display:grid;place-items:center;position:relative}
+.face{width:340px;height:340px;border-radius:50%;background:var(--card);display:grid;place-items:center;position:relative;box-shadow:inset 0 -10px 30px rgba(0,0,0,0.25),0 8px 30px var(--soft-shadow);transition:background 0.4s,box-shadow 0.4s}
+.hand{position:absolute;left:50%;top:50%;transform-origin:50% 100%;pointer-events:none}
+.hour{width:9px;height:88px;background:var(--accent);border-radius:6px;transform:translate(-50%,-100%)}
+.minute{width:6px;height:120px;background:linear-gradient(180deg,#bfe1ff,var(--accent));border-radius:6px;transform:translate(-50%,-100%)}
+.second{width:2px;height:150px;background:#ff6b6b;transform:translate(-50%,-100%)}
+.pivot{position:absolute;width:14px;height:14px;background:linear-gradient(180deg,#fff,#cbd5e1);border-radius:50%;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10}
+.digital{display:flex;flex-direction:column;gap:12px;align-items:center}
+.time{font-size:44px;font-weight:700;color:var(--digital-color);transition:color 0.4s}
+.date{opacity:0.95;text-align:center}
+.controls{display:flex;flex-direction:column;gap:10px;align-items:center}
+select{padding:10px;border-radius:10px;font-size:14px;cursor:pointer;transition:all 0.2s;background-color:var(--card);color:var(--digital-color);border:1px solid rgba(255,255,255,0.08)}
+.sky{position:fixed;left:0;right:0;top:0;height:100vh;z-index:-1;transition:background 1s}
+.sky.day{background:linear-gradient(180deg,#9fd3ff,#e6f3ff 60%,#ffffff)}
+.sky.sunrise{background:linear-gradient(180deg,#ffcf8f,#ff9a6a 50%,#ffd9c2)}
+.sky.sunset{background:linear-gradient(180deg,#ffd29b,#ff7a7a 60%,#3b2b52)}
+.sky.night{background:linear-gradient(180deg,#061122,#0b1220)}
+.sky.starry{background:linear-gradient(180deg,#02030a,#050017)}
+.stars{position:fixed;left:0;right:0;top:0;height:100vh;pointer-events:none;z-index:0;opacity:0;transition:opacity 1s}
+.star{position:absolute;width:2px;height:2px;border-radius:50%;background:rgba(255,255,255,0.9);opacity:0;animation:twinkle 3s linear infinite}
+@keyframes twinkle{0%{opacity:0}30%{opacity:1}60%{opacity:0.3}100%{opacity:0}}
+.star.small{width:1px;height:1px;animation-duration:4.2s}
+.star.slow{animation-duration:6s}
+@media(max-width:860px){.card{grid-template-columns:1fr;gap:14px;padding:16px}.face{width:300px;height:300px}.time{font-size:36px}}
+</style>
+</head>
+<body>
+<div class="sky day" id="sky"></div>
+<div class="stars" id="stars"></div>
+<div class="wrap">
+<div class="card">
+<div class="clock">
+<div class="face" id="face">
+<div class="hand hour" id="hour"></div>
+<div class="hand minute" id="minute"></div>
+<div class="hand second" id="second"></div>
+<div class="pivot"></div>
+</div>
+</div>
+<div class="digital">
+<div class="time" id="digital">--:--:--</div>
+<div class="date" id="date">Loading...</div>
+<div class="controls">
+<select id="timezoneSelect"></select>
+<select id="langSelect"></select>
+</div>
+</div>
+</div>
+</div>
+<script>
+const hourEl = document.getElementById('hour');
+const minuteEl = document.getElementById('minute');
+const secondEl = document.getElementById('second');
+const digitalEl = document.getElementById('digital');
+const dateEl = document.getElementById('date');
+const select = document.getElementById('timezoneSelect');
+const langSelect = document.getElementById('langSelect');
+const sky = document.getElementById('sky');
+const starsWrap = document.getElementById('stars');
+
+let currentZone = '';
+let currentLang = 'ko-KR';
+
+// 도시 목록 (간단히 확장 가능)
+const zones = [
+  {city:{'ko-KR':'서울','en-US':'South Korea','ja-JP':'ソウル'}, tz:'Asia/Seoul'},
+  {city:{'ko-KR':'도쿄','en-US':'Japan','ja-JP':'東京'}, tz:'Asia/Tokyo'},
+  {city:{'ko-KR':'뉴욕','en-US':'United States','ja-JP':'ニューヨーク'}, tz:'America/New_York'},
+  {city:{'ko-KR':'런던','en-US':'United Kingdom','ja-JP':'ロンドン'}, tz:'Europe/London'},
+  {city:{'ko-KR':'파리','en-US':'France','ja-JP':'パリ'}, tz:'Europe/Paris'},
+  {city:{'ko-KR':'베를린','en-US':'Germany','ja-JP':'ベルリン'}, tz:'Europe/Berlin'}
+];
+
+// 셀렉트 초기화
+zones.forEach(z => {
+  const opt = document.createElement('option');
+  opt.value = z.tz;
+  opt.textContent = z.city[currentLang] || z.city['ko-KR'];
+  select.appendChild(opt);
+});
+
+// 언어 셀렉트 (한국어, 영어, 일본어)
+const languages = [ {code:'ko-KR', label:'한국어'}, {code:'en-US', label:'English'}, {code:'ja-JP', label:'日本語'} ];
+languages.forEach(l=>{const o=document.createElement('option');o.value=l.code; o.textContent=l.label; langSelect.appendChild(o);});
+
+// 스타 생성
+function generateStars(count=120){ starsWrap.innerHTML = ''; for(let i=0;i<count;i++){ const s = document.createElement('div'); s.className = 'star ' + (Math.random()>0.7 ? 'small':'') + (Math.random()>0.85 ? ' slow':''); s.style.left = (Math.random()*100) + '%'; s.style.top = (Math.random()*80) + '%'; s.style.animationDelay = (Math.random()*4) + 's'; starsWrap.appendChild(s); } }
+generateStars();
+
+function setSky(mode){ sky.className = 'sky ' + mode; if(mode === 'night' || mode === 'starry'){ starsWrap.style.opacity = '1'; } else { starsWrap.style.opacity = '0'; } }
+
+// 시간대 기반 테마 결정 (local Date 전달) — 더 정확하게 작동하도록 수정
+function decideThemeByLocal(local){ const hour = local.getHours(); // sunrise 5-7, day 8-17, sunset 18-19, night 20-23, starry 0-4
+ if(hour >= 5 && hour <= 7) return 'sunrise';
+ if(hour >= 8 && hour <= 17) return 'day';
+ if(hour >= 18 && hour <= 19) return 'sunset';
+ if(hour >= 20 && hour <= 23) return 'night';
+ return 'starry';
+}
+
+// 이벤트 연결
+select.addEventListener('change', ()=>{ currentZone = select.value; updateOnce(); });
+langSelect.addEventListener('change', ()=>{ currentLang = langSelect.value; updateCityNames(); updateOnce(); });
+
+function updateCityNames(){ zones.forEach((z,i)=>{ select.options[i].textContent = z.city[currentLang] || z.city['ko-KR']; }); }
+
+// 초기 선택
+currentZone = zones[0].tz;
+currentLang = 'ko-KR';
+select.value = currentZone;
+langSelect.value = currentLang;
+updateCityNames();
+
+// apply theme and time once (used when user changes selection) — ensures immediate response
+function updateOnce(){
+  // calculate local time for selected zone
+  let local;
+  try{ local = new Date(new Date().toLocaleString('en-US', { timeZone: currentZone })); }
+  catch(e){ local = new Date(); }
+
+  // theme
+  const theme = decideThemeByLocal(local);
+  setSky(theme);
+
+  // update digital + date + hands once
+  const s = local.getSeconds() + local.getMilliseconds()/1000;
+  const m = local.getMinutes() + s/60;
+  const h = (local.getHours() % 12) + m/60;
+  hourEl.style.transform = `translate(-50%,-100%) rotate(${h*30}deg)`;
+  minuteEl.style.transform = `translate(-50%,-100%) rotate(${m*6}deg)`;
+  secondEl.style.transform = `translate(-50%,-100%) rotate(${s*6}deg)`;
+  try{ digitalEl.textContent = local.toLocaleTimeString(currentLang); dateEl.textContent = local.toLocaleDateString(currentLang, { weekday:'long', year:'numeric', month:'long', day:'numeric' }); }
+  catch(e){ digitalEl.textContent = local.toLocaleTimeString(); dateEl.textContent = local.toLocaleDateString(); }
+}
+
+// 메인 루프: 실시간으로 바늘과 디지털 시계 갱신하고 테마는 선택된 존 기준으로 결정
+function loop(){
+  let local;
+  try{ local = new Date(new Date().toLocaleString('en-US', { timeZone: currentZone })); }
+  catch(e){ local = new Date(); }
+
+  const s = local.getSeconds() + local.getMilliseconds()/1000;
+  const m = local.getMinutes() + s/60;
+  const h = (local.getHours() % 12) + m/60;
+
+  hourEl.style.transform = `translate(-50%,-100%) rotate(${h*30}deg)`;
+  minuteEl.style.transform = `translate(-50%,-100%) rotate(${m*6}deg)`;
+  secondEl.style.transform = `translate(-50%,-100%) rotate(${s*6}deg)`;
+
+  try{ digitalEl.textContent = local.toLocaleTimeString(currentLang); dateEl.textContent = local.toLocaleDateString(currentLang, { weekday:'long', year:'numeric', month:'long', day:'numeric' }); }
+  catch(e){ digitalEl.textContent = local.toLocaleTimeString(); dateEl.textContent = local.toLocaleDateString(); }
+
+  // theme 결정: 항상 갱신해서 낮/일출/일몰/밤이 제대로 보이게 함
+  const theme = decideThemeByLocal(local);
+  setSky(theme);
+
+  requestAnimationFrame(loop);
+}
+
+// 시작
+updateOnce();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
